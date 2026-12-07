@@ -1,1 +1,173 @@
-export component AppWindow inherits Window { title: "Winux"; }
+// Winux main window.
+// Slint files describe WHAT the UI looks like. Rust (src/main.rs) fills in the real data
+// and reacts to clicks through the `in` properties and `callback`s on AppWindow below.
+
+import { Switch, Button, Palette } from "std-widgets.slint";
+
+// One clickable row in the sidebar. It fills the full sidebar width on purpose.
+component SidebarItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked;
+
+    height: 40px;
+    border-radius: 6px;
+    background: selected ? Palette.accent-background
+              : touch.has-hover ? Palette.control-background : transparent;
+
+    Text {
+        x: 12px;
+        text: root.label;
+        vertical-alignment: center;
+        font-size: 14px;
+        font-weight: root.selected ? 600 : 400;
+        color: root.selected ? Palette.accent-foreground : Palette.foreground;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// A settings row: title + explanation on the left, a control on the right.
+// Every row has the same height so the list looks even.
+component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <string> note;           // small extra line, e.g. "Windows only"
+    in property <bool> available: true;  // false = control disabled and greyed out
+    in-out property <bool> checked;
+    callback toggled(bool);
+
+    height: 76px;
+    border-radius: 8px;
+    background: Palette.control-background;
+
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; font-size: 14px; font-weight: 600; color: Palette.foreground; }
+            Text { text: root.description; font-size: 12px; color: Palette.foreground; opacity: 0.7; wrap: word-wrap; }
+            if root.note != "": Text { text: root.note; font-size: 12px; color: Palette.accent-background; }
+        }
+        Switch {
+            enabled: root.available;
+            checked <=> root.checked;
+            toggled => { root.toggled(self.checked); }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Winux";
+    preferred-width: 960px;
+    preferred-height: 620px;
+    min-width: 720px;
+    min-height: 480px;
+
+    // ---- data from Rust ----
+    in-out property <bool> app-dark;            // Winux's own theme
+    in property <bool> windows-supported;       // false on Mac/Linux
+    in-out property <bool> windows-dark;        // Windows apps use dark mode
+    in property <string> windows-status;        // text for the Home card
+    in property <bool> can-restore;             // a backup exists
+    in property <string> error;                 // empty = no error
+
+    // ---- events to Rust ----
+    callback windows-dark-toggled(bool);
+    callback restore-windows-default();
+
+    property <int> page: 0;                     // 0 = Home, 1 = Settings
+
+    // Start in an explicit light theme so the switch and the real colors always agree.
+    // (Without this the window silently follows the computer's theme while the switch says "off".)
+    // Following the system theme and remembering the choice are later features (Phase 03).
+    init => { Palette.color-scheme = ColorScheme.light; }
+
+    // Switch the whole palette (colors of every widget) between light and dark.
+    changed app-dark => { Palette.color-scheme = root.app-dark ? ColorScheme.dark : ColorScheme.light; }
+
+    background: Palette.background;
+
+    HorizontalLayout {
+        // ---- sidebar ----
+        Rectangle {
+            width: 200px;
+            background: Palette.alternate-background;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                alignment: start;
+                Text {
+                    text: "Winux";
+                    font-size: 20px;
+                    font-weight: 700;
+                    color: Palette.foreground;
+                    height: 48px;
+                    vertical-alignment: center;
+                    horizontal-alignment: left;
+                }
+                SidebarItem { label: "Home"; selected: root.page == 0; clicked => { root.page = 0; } }
+                SidebarItem { label: "Settings"; selected: root.page == 1; clicked => { root.page = 1; } }
+            }
+        }
+
+        // ---- content ----
+        VerticalLayout {
+            padding: 32px;
+            spacing: 16px;
+            alignment: start;
+
+            if root.page == 0: VerticalLayout {
+                spacing: 16px;
+                Text { text: "Home"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
+                Text {
+                    text: "Winux brings Windows customization into one place.";
+                    font-size: 14px; color: Palette.foreground; opacity: 0.8; wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 76px; border-radius: 8px; background: Palette.control-background;
+                    VerticalLayout {
+                        padding: 16px; alignment: center; spacing: 2px;
+                        Text { text: "Windows apps theme"; font-size: 14px; font-weight: 600; color: Palette.foreground; }
+                        Text { text: root.windows-status; font-size: 12px; color: Palette.foreground; opacity: 0.7; }
+                    }
+                }
+            }
+
+            if root.page == 1: VerticalLayout {
+                spacing: 12px;
+                Text { text: "Settings"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
+                SettingRow {
+                    title: "Dark theme";
+                    description: "Use the dark look for the Winux window.";
+                    checked <=> root.app-dark;
+                }
+                SettingRow {
+                    title: "Windows apps use dark mode";
+                    description: "Changes the app color mode of Windows for your account.";
+                    note: root.windows-supported ? "" : "Windows only - not available on this computer";
+                    available: root.windows-supported;
+                    checked <=> root.windows-dark;
+                    toggled(v) => { root.windows-dark-toggled(v); }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;   // keep the button its natural size, don't stretch it
+                    Button {
+                        text: "Restore Windows default";
+                        enabled: root.windows-supported && root.can-restore;
+                        clicked => { root.restore-windows-default(); }
+                    }
+                    Text {
+                        text: root.error;
+                        color: #d13438;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}
