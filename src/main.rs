@@ -1,71 +1,113 @@
 // Winux entry point: connects the Slint window (ui/app.slint) to the logic in winux-core.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 slint::include_modules!(); // brings in the `AppWindow` type generated from ui/app.slint
 
-use winux_core::{AppsTheme, CoreError, WindowsAppTheme};
+use winux_core::{AppsTheme, CoreError, TaskbarAutoHide, WindowsAppTheme};
 
+// On Windows we use the real stores. Elsewhere we use in-memory stand-ins that are never
+// reachable from the UI (the Windows switches are disabled there).
 #[cfg(windows)]
-type Store = winux_core::RegistryStore;
+type ThemeStore = winux_core::RegistryStore;
 #[cfg(not(windows))]
-type Store = winux_core::InMemoryStore; // never used for real changes: UI is disabled off Windows
+type ThemeStore = winux_core::InMemoryStore;
+#[cfg(windows)]
+type TaskbarStore = winux_core::ShellTaskbar;
+#[cfg(not(windows))]
+type TaskbarStore = winux_core::InMemoryTaskbar;
 
-/// Create the Windows theme setting. Where the backup file lives: the user's config folder.
-fn make_setting() -> WindowsAppTheme<Store> {
-    let dir = std::env::var_os("APPDATA")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Winux");
-    #[cfg(windows)]
-    let (store, notify): (Store, Box<dyn Fn()>) =
-        (winux_core::RegistryStore, Box::new(winux_core::broadcast_theme_change));
-    #[cfg(not(windows))]
-    let (store, notify): (Store, Box<dyn Fn()>) = (winux_core::InMemoryStore::new(None), Box::new(|| {}));
-    WindowsAppTheme::new(store, dir.join("apps-theme-backup.json"), notify)
+/// Everything the UI can change. One struct so both callbacks and refresh() share it.
+struct Settings {
+    theme: WindowsAppTheme<ThemeStore>,
+    taskbar: TaskbarAutoHide<TaskbarStore>,
 }
 
-/// Push the current real state into the window.
-fn refresh(ui: &AppWindow, setting: &WindowsAppTheme<Store>, result: Result<(), CoreError>) {
+/// Backups live in the user's config folder, e.g. %APPDATA%\Winux on Windows.
+fn backup_dir() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Winux")
+}
+
+fn make_settings() -> Settings {
+    let dir = backup_dir();
+    #[cfg(windows)]
+    let (theme_store, notify, taskbar_store): (ThemeStore, Box<dyn Fn()>, TaskbarStore) = (
+        winux_core::RegistryStore,
+        Box::new(winux_core::broadcast_theme_change),
+        winux_core::ShellTaskbar,
+    );
+    #[cfg(not(windows))]
+    let (theme_store, notify, taskbar_store): (ThemeStore, Box<dyn Fn()>, TaskbarStore) = (
+        winux_core::InMemoryStore::new(None),
+        Box::new(|| {}),
+        winux_core::InMemoryTaskbar::default(),
+    );
+    Settings {
+        theme: WindowsAppTheme::new(theme_store, dir.join("apps-theme-backup.json"), notify),
+        taskbar: TaskbarAutoHide::new(taskbar_store, dir.join("taskbar-backup.json")),
+    }
+}
+
+/// Push the current real state into the window. `result` is the outcome of the last action.
+fn refresh(ui: &AppWindow, s: &Settings, result: Result<(), CoreError>) {
     ui.set_windows_supported(cfg!(windows));
     ui.set_error(result.err().map(|e| e.to_string()).unwrap_or_default().into());
-    if cfg!(windows) {
-        match setting.current() {
-            Ok(t) => {
-                ui.set_windows_dark(t == AppsTheme::Dark);
-                ui.set_windows_status(if t == AppsTheme::Dark { "Dark" } else { "Light" }.into());
-            }
-            Err(e) => ui.set_windows_status(e.to_string().into()),
-        }
-        ui.set_can_restore(setting.can_revert());
-    } else {
+    if !cfg!(windows) {
         ui.set_windows_status("Not available - Winux is not running on Windows".into());
         ui.set_can_restore(false);
+        return;
     }
+    match s.theme.current() {
+        Ok(t) => {
+            ui.set_windows_dark(t == AppsTheme::Dark);
+            ui.set_windows_status(if t == AppsTheme::Dark { "Dark" } else { "Light" }.into());
+        }
+        Err(e) => ui.set_windows_status(e.to_string().into()),
+    }
+    if let Ok(hidden) = s.taskbar.current() {
+        ui.set_taskbar_hide(hidden);
+    }
+    ui.set_can_restore(s.theme.can_revert() || s.taskbar.can_revert());
 }
 
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
-    // Rc<RefCell<..>> lets both button callbacks share and change the same setting.
-    let setting = Rc::new(RefCell::new(make_setting()));
-    refresh(&ui, &setting.borrow(), Ok(()));
+    // Rc<RefCell<..>> lets several callbacks share and change the same settings.
+    let settings = Rc::new(RefCell::new(make_settings()));
+    refresh(&ui, &settings.borrow(), Ok(()));
 
-    let (weak, s) = (ui.as_weak(), setting.clone());
+    let (weak, s) = (ui.as_weak(), settings.clone());
     ui.on_windows_dark_toggled(move |dark| {
         let theme = if dark { AppsTheme::Dark } else { AppsTheme::Light };
-        let result = s.borrow_mut().apply(theme);
+        let result = s.borrow_mut().theme.apply(theme);
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &s.borrow(), result);
         }
     });
 
-    let (weak, s) = (ui.as_weak(), setting.clone());
-    ui.on_restore_windows_default(move || {
-        let result = s.borrow_mut().revert();
+    let (weak, s) = (ui.as_weak(), settings.clone());
+    ui.on_taskbar_hide_toggled(move |hide| {
+        let result = s.borrow_mut().taskbar.apply(hide);
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &s.borrow(), result);
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), settings.clone());
+    ui.on_restore_windows_default(move || {
+        // Try both even if the first fails, then report the first error (if any).
+        let mut st = s.borrow_mut();
+        let r1 = st.theme.revert();
+        let r2 = st.taskbar.revert();
+        drop(st);
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui, &s.borrow(), r1.and(r2));
         }
     });
 

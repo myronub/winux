@@ -70,11 +70,13 @@ export component AppWindow inherits Window {
     in property <bool> windows-supported;       // false on Mac/Linux
     in-out property <bool> windows-dark;        // Windows apps use dark mode
     in property <string> windows-status;        // text for the Home card
-    in property <bool> can-restore;             // a backup exists
+    in-out property <bool> taskbar-hide;        // taskbar auto-hides
+    in property <bool> can-restore;             // at least one Windows setting has a backup
     in property <string> error;                 // empty = no error
 
     // ---- events to Rust ----
     callback windows-dark-toggled(bool);
+    callback taskbar-hide-toggled(bool);
     callback restore-windows-default();
 
     property <int> page: 0;                     // 0 = Home, 1 = Settings
@@ -151,11 +153,19 @@ export component AppWindow inherits Window {
                     checked <=> root.windows-dark;
                     toggled(v) => { root.windows-dark-toggled(v); }
                 }
+                SettingRow {
+                    title: "Auto-hide the taskbar";
+                    description: "The taskbar slides away and reappears when you move the mouse to the edge.";
+                    note: root.windows-supported ? "" : "Windows only - not available on this computer";
+                    available: root.windows-supported;
+                    checked <=> root.taskbar-hide;
+                    toggled(v) => { root.taskbar-hide-toggled(v); }
+                }
                 HorizontalLayout {
                     spacing: 12px;
                     alignment: start;   // keep the button its natural size, don't stretch it
                     Button {
-                        text: "Restore Windows default";
+                        text: "Restore Windows defaults";
                         enabled: root.windows-supported && root.can-restore;
                         clicked => { root.restore-windows-default(); }
                     }
