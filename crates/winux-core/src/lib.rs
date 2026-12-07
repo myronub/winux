@@ -5,12 +5,18 @@
 
 mod error;
 mod store;
+mod taskbar;
 mod theme_setting;
 #[cfg(windows)]
 mod windows_store;
+#[cfg(windows)]
+mod windows_taskbar;
 
 pub use error::CoreError;
 pub use store::{InMemoryStore, SettingStore};
+pub use taskbar::{InMemoryTaskbar, TaskbarAutoHide, TaskbarStore};
 pub use theme_setting::{AppsTheme, Backup, WindowsAppTheme};
 #[cfg(windows)]
 pub use windows_store::{RegistryStore, broadcast_theme_change};
+#[cfg(windows)]
+pub use windows_taskbar::ShellTaskbar;
