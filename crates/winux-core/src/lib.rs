@@ -3,6 +3,7 @@
 //! Keeping this separate from the Slint UI means we can unit-test it on any
 //! computer (even a Mac) and the UI only has to call a few simple functions.
 
+mod config;
 mod error;
 mod store;
 mod taskbar;
@@ -12,6 +13,7 @@ mod windows_store;
 #[cfg(windows)]
 mod windows_taskbar;
 
+pub use config::{Config, ConfigError};
 pub use error::CoreError;
 pub use store::{InMemoryStore, SettingStore};
 pub use taskbar::{InMemoryTaskbar, TaskbarAutoHide, TaskbarStore};
