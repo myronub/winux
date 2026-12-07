@@ -1,0 +1,14 @@
+[package]
+name = "winux"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+members = ["crates/winux-core"]
+
+[dependencies]
+slint = "1.19.1"
+winux-core = { path = "crates/winux-core" }
+
+[build-dependencies]
+slint-build = "1.19.1"
