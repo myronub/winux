@@ -1,1 +1,16 @@
+//! winux-core: the logic behind Winux, with no UI code in it.
+//!
+//! Keeping this separate from the Slint UI means we can unit-test it on any
+//! computer (even a Mac) and the UI only has to call a few simple functions.
 
+mod error;
+mod store;
+mod theme_setting;
+#[cfg(windows)]
+mod windows_store;
+
+pub use error::CoreError;
+pub use store::{InMemoryStore, SettingStore};
+pub use theme_setting::{AppsTheme, Backup, WindowsAppTheme};
+#[cfg(windows)]
+pub use windows_store::{RegistryStore, broadcast_theme_change};
