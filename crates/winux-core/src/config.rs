@@ -294,8 +294,8 @@ mod tests {
         assert_eq!(c.get("general.active_border"), Some("#33ccff"));
         assert_eq!(c.get_bool("general.rounded_corners", false), Ok(true));
         assert_eq!(c.get("animations.open"), Some("smoke, 300"));
-        assert_eq!(c.get_all("bind").len(), 3);
-        assert_eq!(c.get_all("bind")[0], "SUPER, Q, close");
+        assert_eq!(c.get_all("bind").len(), 5);
+        assert_eq!(c.get_all("bind")[0], "ALT, T, tile");
         assert_eq!(c.get_all("windowrule").len(), 2);
     }
 }

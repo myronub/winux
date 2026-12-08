@@ -1,0 +1,23 @@
+[package]
+name = "winux-engine"
+version = "0.1.0"
+edition = "2024"
+
+# `winuxd` = the small background program that tiles windows, draws borders and listens to hotkeys.
+[[bin]]
+name = "winuxd"
+path = "src/main.rs"
+
+[dependencies]
+winux-core = { path = "../winux-core" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+] }

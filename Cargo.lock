@@ -5481,6 +5481,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "winux-engine"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
+ "winux-core",
+]
+
+[[package]]
 name = "write-fonts"
 version = "0.50.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
