@@ -1,0 +1,6 @@
+/target
+# files the egui test app creates on first run
+/amicool.txt
+/data/
+/config/
+/exports/

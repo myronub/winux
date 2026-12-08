@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/winux-core", "crates/winux-engine"]
+members = ["crates/winux-core", "crates/winux-engine", "experiments/egui-gui"]
 
 [dependencies]
 slint = "1.19.1"
