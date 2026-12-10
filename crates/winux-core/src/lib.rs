@@ -5,6 +5,7 @@
 
 mod config;
 mod error;
+mod profile;
 mod store;
 mod taskbar;
 mod theme_setting;
@@ -15,6 +16,10 @@ mod windows_taskbar;
 
 pub use config::{Config, ConfigError};
 pub use error::CoreError;
+pub use profile::{
+    Appearance, PROFILE_FILE_NAME, PROFILE_SCHEMA_VERSION, ProfileError, ProfileStore, RiceProfile,
+    TaskbarConfig, WidgetConfig,
+};
 pub use store::{InMemoryStore, SettingStore};
 pub use taskbar::{InMemoryTaskbar, TaskbarAutoHide, TaskbarStore};
 pub use theme_setting::{AppsTheme, Backup, WindowsAppTheme};

@@ -1,182 +1,99 @@
-// Winux main window.
-// Slint files describe WHAT the UI looks like. Rust (src/main.rs) fills in the real data
-// and reacts to clicks through the `in` properties and `callback`s on AppWindow below.
+import { Switch, Button, Palette, CheckBox, ComboBox } from "std-widgets.slint";
 
-import { Switch, Button, Palette } from "std-widgets.slint";
-
-// One clickable row in the sidebar. It fills the full sidebar width on purpose.
-component SidebarItem inherits Rectangle {
+component NavItem inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
     callback clicked;
-
     height: 40px;
     border-radius: 6px;
-    background: selected ? Palette.accent-background
-              : touch.has-hover ? Palette.control-background : transparent;
-
-    Text {
-        x: 12px;
-        text: root.label;
-        vertical-alignment: center;
-        font-size: 14px;
-        font-weight: root.selected ? 600 : 400;
-        color: root.selected ? Palette.accent-foreground : Palette.foreground;
-    }
-    touch := TouchArea { clicked => { root.clicked(); } }
+    background: selected ? Palette.accent-background : area.has-hover ? Palette.control-background : transparent;
+    Text { x: 12px; text: root.label; vertical-alignment: center; color: Palette.foreground; }
+    area := TouchArea { clicked => { root.clicked(); } }
 }
 
-// A settings row: title + explanation on the left, a control on the right.
-// Every row has the same height so the list looks even.
-component SettingRow inherits Rectangle {
+component Card inherits Rectangle {
     in property <string> title;
-    in property <string> description;
-    in property <string> note;           // small extra line, e.g. "Windows only"
-    in property <bool> available: true;  // false = control disabled and greyed out
-    in-out property <bool> checked;
-    callback toggled(bool);
-
-    height: 76px;
+    in property <string> detail;
+    height: 78px;
     border-radius: 8px;
     background: Palette.control-background;
-
-    HorizontalLayout {
-        padding: 16px;
-        spacing: 16px;
-        VerticalLayout {
-            alignment: center;
-            spacing: 2px;
-            Text { text: root.title; font-size: 14px; font-weight: 600; color: Palette.foreground; }
-            Text { text: root.description; font-size: 12px; color: Palette.foreground; opacity: 0.7; wrap: word-wrap; }
-            if root.note != "": Text { text: root.note; font-size: 12px; color: Palette.accent-background; }
-        }
-        Switch {
-            enabled: root.available;
-            checked <=> root.checked;
-            toggled => { root.toggled(self.checked); }
-        }
+    VerticalLayout { padding: 14px; alignment: center; spacing: 4px;
+        Text { text: root.title; font-size: 15px; font-weight: 600; color: Palette.foreground; }
+        Text { text: root.detail; font-size: 12px; color: Palette.foreground; opacity: 0.75; wrap: word-wrap; }
     }
 }
 
 export component AppWindow inherits Window {
-    title: "Winux";
-    preferred-width: 960px;
-    preferred-height: 620px;
-    min-width: 720px;
-    min-height: 480px;
-
-    // ---- data from Rust ----
-    in-out property <bool> app-dark;            // Winux's own theme
-    in property <bool> windows-supported;       // false on Mac/Linux
-    in-out property <bool> windows-dark;        // Windows apps use dark mode
-    in property <string> windows-status;        // text for the Home card
-    in-out property <bool> taskbar-hide;        // taskbar auto-hides
-    in property <bool> can-restore;             // at least one Windows setting has a backup
-    in property <string> error;                 // empty = no error
-
-    // ---- events to Rust ----
+    title: "Winux"; preferred-width: 1000px; preferred-height: 700px; min-width: 760px; min-height: 540px;
+    in-out property <bool> app-dark;
+    in property <bool> windows-supported;
+    in-out property <bool> windows-dark;
+    in property <string> windows-status;
+    in-out property <bool> taskbar-hide;
+    in property <bool> can-restore;
+    in property <string> error;
+    in property <string> profile-status;
+    in property <string> taskbar-mode;
+    in property <string> wallpaper-status;
+    in property <string> widgets-status;
+    in property <string> windows-page-status;
     callback windows-dark-toggled(bool);
     callback taskbar-hide-toggled(bool);
+    callback taskbar-mode-selected(string);
     callback restore-windows-default();
-
-    property <int> page: 0;                     // 0 = Home, 1 = Settings
-
-    // Start in an explicit light theme so the switch and the real colors always agree.
-    // (Without this the window silently follows the computer's theme while the switch says "off".)
-    // Following the system theme and remembering the choice are later features (Phase 03).
-    init => { Palette.color-scheme = ColorScheme.light; }
-
-    // Switch the whole palette (colors of every widget) between light and dark.
+    property <int> page: 0;
+    init => { Palette.color-scheme = ColorScheme.dark; }
     changed app-dark => { Palette.color-scheme = root.app-dark ? ColorScheme.dark : ColorScheme.light; }
-
     background: Palette.background;
-
     HorizontalLayout {
-        // ---- sidebar ----
-        Rectangle {
-            width: 200px;
-            background: Palette.alternate-background;
-            VerticalLayout {
-                padding: 12px;
-                spacing: 4px;
-                alignment: start;
-                Text {
-                    text: "Winux";
-                    font-size: 20px;
-                    font-weight: 700;
-                    color: Palette.foreground;
-                    height: 48px;
-                    vertical-alignment: center;
-                    horizontal-alignment: left;
-                }
-                SidebarItem { label: "Home"; selected: root.page == 0; clicked => { root.page = 0; } }
-                SidebarItem { label: "Settings"; selected: root.page == 1; clicked => { root.page = 1; } }
+        Rectangle { width: 210px; background: Palette.alternate-background;
+            VerticalLayout { padding: 14px; spacing: 5px; alignment: start;
+                Text { text: "winux"; font-size: 22px; font-weight: 700; color: Palette.foreground; height: 48px; vertical-alignment: center; }
+                NavItem { label: "Welcome"; selected: root.page == 0; clicked => { root.page = 0; } }
+                Text { text: "GENERAL TWEAKS"; font-size: 10px; color: Palette.foreground; opacity: 0.6; height: 32px; vertical-alignment: center; }
+                NavItem { label: "Taskbar"; selected: root.page == 1; clicked => { root.page = 1; } }
+                NavItem { label: "Wallpaper"; selected: root.page == 2; clicked => { root.page = 2; } }
+                NavItem { label: "Widgets"; selected: root.page == 3; clicked => { root.page = 3; } }
+                NavItem { label: "Windows"; selected: root.page == 4; clicked => { root.page = 4; } }
+                NavItem { label: "Settings & Recovery"; selected: root.page == 5; clicked => { root.page = 5; } }
             }
         }
-
-        // ---- content ----
-        VerticalLayout {
-            padding: 32px;
-            spacing: 16px;
-            alignment: start;
-
-            if root.page == 0: VerticalLayout {
-                spacing: 16px;
-                Text { text: "Home"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
-                Text {
-                    text: "Winux brings Windows customization into one place.";
-                    font-size: 14px; color: Palette.foreground; opacity: 0.8; wrap: word-wrap;
-                }
-                Rectangle {
-                    height: 76px; border-radius: 8px; background: Palette.control-background;
-                    VerticalLayout {
-                        padding: 16px; alignment: center; spacing: 2px;
-                        Text { text: "Windows apps theme"; font-size: 14px; font-weight: 600; color: Palette.foreground; }
-                        Text { text: root.windows-status; font-size: 12px; color: Palette.foreground; opacity: 0.7; }
-                    }
-                }
+        VerticalLayout { padding: 30px; spacing: 14px; alignment: start;
+            if root.page == 0: VerticalLayout { spacing: 14px;
+                Text { text: "Getting Started"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
+                Text { text: "Welcome to Winux."; color: Palette.foreground; opacity: 0.75; }
+                Card { title: "One place for your Windows rice"; detail: "Customize the desktop while keeping every change visible and recoverable."; }
+                Card { title: "Active .winux profile"; detail: root.profile-status; }
+                Card { title: "Windows apps theme"; detail: root.windows-status; }
             }
-
-            if root.page == 1: VerticalLayout {
-                spacing: 12px;
-                Text { text: "Settings"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
-                SettingRow {
-                    title: "Dark theme";
-                    description: "Use the dark look for the Winux window.";
-                    checked <=> root.app-dark;
-                }
-                SettingRow {
-                    title: "Windows apps use dark mode";
-                    description: "Changes the app color mode of Windows for your account.";
-                    note: root.windows-supported ? "" : "Windows only - not available on this computer";
-                    available: root.windows-supported;
-                    checked <=> root.windows-dark;
-                    toggled(v) => { root.windows-dark-toggled(v); }
-                }
-                SettingRow {
-                    title: "Auto-hide the taskbar";
-                    description: "The taskbar slides away and reappears when you move the mouse to the edge.";
-                    note: root.windows-supported ? "" : "Windows only - not available on this computer";
-                    available: root.windows-supported;
-                    checked <=> root.taskbar-hide;
-                    toggled(v) => { root.taskbar-hide-toggled(v); }
-                }
-                HorizontalLayout {
-                    spacing: 12px;
-                    alignment: start;   // keep the button its natural size, don't stretch it
-                    Button {
-                        text: "Restore Windows defaults";
-                        enabled: root.windows-supported && root.can-restore;
-                        clicked => { root.restore-windows-default(); }
-                    }
-                    Text {
-                        text: root.error;
-                        color: #d13438;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                }
+            if root.page == 1: VerticalLayout { spacing: 12px;
+                Text { text: "Taskbar"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
+                Text { text: "Choose a supported taskbar behavior. Winux saves the original state before applying."; color: Palette.foreground; opacity: 0.75; wrap: word-wrap; }
+                ComboBox { model: ["Default", "Auto-hide"]; current-value: root.taskbar-mode; selected(value) => { root.taskbar-mode-selected(value); } }
+                CheckBox { text: "Auto-hide the Windows taskbar"; checked <=> root.taskbar-hide; enabled: root.windows-supported; toggled => { root.taskbar-hide-toggled(self.checked); } }
+                Text { text: root.windows-supported ? "Hidden mode is not offered because it can strand the desktop without a recovery shell." : "Windows-only controls are unavailable on this computer."; color: Palette.foreground; opacity: 0.7; wrap: word-wrap; }
+            }
+            if root.page == 2: VerticalLayout { spacing: 12px;
+                Text { text: "Wallpaper"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
+                Card { title: "Gallery"; detail: root.wallpaper-status; }
+                Card { title: "Effects"; detail: "Live wallpaper and parallax are planned; no background process is installed yet."; }
+            }
+            if root.page == 3: VerticalLayout { spacing: 12px;
+                Text { text: "Widgets"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
+                Card { title: "Desktop widgets"; detail: root.widgets-status; }
+                Card { title: "Profile support"; detail: "Widget declarations can be stored in rice.toml; rendering and placement are not implemented yet."; }
+            }
+            if root.page == 4: VerticalLayout { spacing: 12px;
+                Text { text: "Windows"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
+                Card { title: "Window chrome"; detail: root.windows-page-status; }
+                Card { title: "Animations & behavior"; detail: "Smoke, wobble, burn, borderless windows, and custom title bars are prototypes only; no unsupported shell hooks are applied."; }
+            }
+            if root.page == 5: VerticalLayout { spacing: 12px;
+                Text { text: "Settings & Recovery"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
+                CheckBox { text: "Dark Winux theme"; checked <=> root.app-dark; }
+                CheckBox { text: "Windows apps use dark mode"; checked <=> root.windows-dark; enabled: root.windows-supported; toggled => { root.windows-dark-toggled(self.checked); } }
+                Button { text: "Restore Windows defaults"; enabled: root.windows-supported && root.can-restore; clicked => { root.restore-windows-default(); } }
+                Text { text: root.error; color: #d13438; wrap: word-wrap; }
             }
         }
     }
