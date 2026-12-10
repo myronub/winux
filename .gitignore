@@ -1,11 +1,11 @@
-# .v4p backup files
-*~.xml
-
-# Dynamic plugins .dll
-bin/
-
 # Rust build output
 /target/
 
 # macOS Finder metadata
 .DS_Store
+
+# .v4p backup files
+*~.xml
+
+# Dynamic plugins
+bin/

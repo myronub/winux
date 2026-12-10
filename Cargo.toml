@@ -1,0 +1,13 @@
+[package]
+name = "winux"
+version = "0.1.0"
+edition = "2024"
+default-run = "winux"
+
+[workspace]
+members = ["crates/winux-core", "crates/winux-engine"]
+
+[dependencies]
+eframe = "0.33"
+toml = "0.9"
+winux-core = { path = "crates/winux-core" }
