@@ -3,10 +3,13 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 slint::include_modules!(); // brings in the `AppWindow` type generated from ui/app.slint
 
-use winux_core::{AppsTheme, CoreError, ProfileStore, TaskbarAutoHide, Wallpaper, WindowsAppTheme};
+use winux_core::{
+    AppsTheme, CoreError, ProfileStore, TaskbarAutoHide, Wallpaper, WidgetConfig, WindowsAppTheme,
+};
 
 // On Windows we use the real stores. Elsewhere we use in-memory stand-ins that are never
 // reachable from the UI (the Windows switches are disabled there).
@@ -82,9 +85,18 @@ fn refresh(ui: &AppWindow, s: &Settings, result: Result<(), CoreError>) {
     if let Ok(profile) = s.profile.load() {
         ui.set_app_dark(profile.appearance.mode == "dark");
         ui.set_wallpaper_path(profile.appearance.wallpaper.unwrap_or_default().into());
+        ui.set_clock_widget_enabled(profile.widgets.iter().any(|w| w.id == "clock" && w.enabled));
     }
+    ui.set_clock_text(clock_text().into());
     ui.set_wallpaper_can_restore(s.wallpaper.can_revert());
-    ui.set_wallpaper_info(if cfg!(windows) { "Choose a local image, then apply. Winux keeps the original wallpaper for recovery." } else { "Windows only: wallpaper changes are unavailable on this computer." }.into());
+    ui.set_wallpaper_info(
+        if cfg!(windows) {
+            "Choose a local image, then apply. Winux keeps the original wallpaper for recovery."
+        } else {
+            "Windows only: wallpaper changes are unavailable on this computer."
+        }
+        .into(),
+    );
     ui.set_error(
         result
             .err()
@@ -118,6 +130,15 @@ fn refresh(ui: &AppWindow, s: &Settings, result: Result<(), CoreError>) {
     ui.set_can_restore(s.theme.can_revert() || s.taskbar.can_revert() || s.wallpaper.can_revert());
 }
 
+fn clock_text() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let minutes = (seconds / 60) % (24 * 60);
+    format!("{:02}:{:02} UTC", minutes / 60, minutes % 60)
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     // Rc<RefCell<..>> lets several callbacks share and change the same settings.
@@ -126,11 +147,45 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let (weak, s) = (ui.as_weak(), settings.clone());
     ui.on_app_theme_toggled(move |dark| {
-        let result = s.borrow().profile.load().map_err(|e| CoreError::Profile(e.to_string())).and_then(|mut p| {
-            p.appearance.mode = if dark { "dark" } else { "light" }.into();
-            s.borrow().profile.save(&p).map_err(|e| CoreError::Profile(e.to_string()))
-        });
-        if let Some(ui) = weak.upgrade() { refresh(&ui, &s.borrow(), result); }
+        let result = s
+            .borrow()
+            .profile
+            .load()
+            .map_err(|e| CoreError::Profile(e.to_string()))
+            .and_then(|mut p| {
+                p.appearance.mode = if dark { "dark" } else { "light" }.into();
+                s.borrow()
+                    .profile
+                    .save(&p)
+                    .map_err(|e| CoreError::Profile(e.to_string()))
+            });
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui, &s.borrow(), result);
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), settings.clone());
+    ui.on_clock_widget_toggled(move |enabled| {
+        let result = (|| {
+            let st = s.borrow();
+            let mut profile = st
+                .profile
+                .load()
+                .map_err(|e| CoreError::Profile(e.to_string()))?;
+            profile.widgets.retain(|w| w.id != "clock");
+            if enabled {
+                profile.widgets.push(WidgetConfig {
+                    id: "clock".into(),
+                    enabled: true,
+                });
+            }
+            st.profile
+                .save(&profile)
+                .map_err(|e| CoreError::Profile(e.to_string()))
+        })();
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui, &s.borrow(), result);
+        }
     });
 
     let (weak, s) = (ui.as_weak(), settings.clone());
@@ -183,12 +238,16 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Ok(mut profile) = st.profile.load() {
                 profile.taskbar.auto_hide = hide;
                 if let Err(e) = st.profile.save(&profile) {
-                    if let Some(ui) = weak.upgrade() { refresh(&ui, &st, Err(CoreError::Profile(e.to_string()))); }
+                    if let Some(ui) = weak.upgrade() {
+                        refresh(&ui, &st, Err(CoreError::Profile(e.to_string())));
+                    }
                     return;
                 }
             }
         }
-        if let Some(ui) = weak.upgrade() { refresh(&ui, &s.borrow(), result); }
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui, &s.borrow(), result);
+        }
     });
 
     let (weak, s) = (ui.as_weak(), settings.clone());
@@ -197,7 +256,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut st = s.borrow_mut();
         let r1 = st.theme.revert();
         let r2 = st.taskbar.revert();
-        let r3 = st.wallpaper.revert().map_err(|e| CoreError::Store(e.to_string()));
+        let r3 = st
+            .wallpaper
+            .revert()
+            .map_err(|e| CoreError::Store(e.to_string()));
         drop(st);
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &s.borrow(), r1.and(r2).and(r3));
@@ -208,28 +270,58 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_wallpaper_apply(move |path| {
         let result = (|| {
             let st = s.borrow();
-            let original = st.profile.load().map_err(|e| CoreError::Profile(e.to_string()))?;
+            let original = st
+                .profile
+                .load()
+                .map_err(|e| CoreError::Profile(e.to_string()))?;
             let mut updated = original.clone();
             updated.appearance.wallpaper = Some(path.to_string());
-            st.profile.save(&updated).map_err(|e| CoreError::Profile(e.to_string()))?;
+            st.profile
+                .save(&updated)
+                .map_err(|e| CoreError::Profile(e.to_string()))?;
             if let Err(e) = st.wallpaper.apply(path.as_str()) {
                 let _ = st.profile.save(&original);
                 return Err(CoreError::Store(e.to_string()));
             }
             Ok(())
         })();
-        if let Some(ui) = weak.upgrade() { refresh(&ui, &s.borrow(), result); }
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui, &s.borrow(), result);
+        }
     });
     let (weak, s) = (ui.as_weak(), settings.clone());
     ui.on_wallpaper_restore(move || {
-        let result = s.borrow().wallpaper.revert().map_err(|e| CoreError::Store(e.to_string())).and_then(|()| {
-            let st = s.borrow();
-            let mut profile = st.profile.load().map_err(|e| CoreError::Profile(e.to_string()))?;
-            profile.appearance.wallpaper = None;
-            st.profile.save(&profile).map_err(|e| CoreError::Profile(e.to_string()))
-        });
-        if let Some(ui) = weak.upgrade() { refresh(&ui, &s.borrow(), result); }
+        let result = s
+            .borrow()
+            .wallpaper
+            .revert()
+            .map_err(|e| CoreError::Store(e.to_string()))
+            .and_then(|()| {
+                let st = s.borrow();
+                let mut profile = st
+                    .profile
+                    .load()
+                    .map_err(|e| CoreError::Profile(e.to_string()))?;
+                profile.appearance.wallpaper = None;
+                st.profile
+                    .save(&profile)
+                    .map_err(|e| CoreError::Profile(e.to_string()))
+            });
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui, &s.borrow(), result);
+        }
     });
 
+    let timer = slint::Timer::default();
+    let clock_ui = ui.as_weak();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_secs(30),
+        move || {
+            if let Some(ui) = clock_ui.upgrade() {
+                ui.set_clock_text(clock_text().into());
+            }
+        },
+    );
     ui.run()
 }

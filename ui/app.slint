@@ -40,12 +40,15 @@ export component AppWindow inherits Window {
     in-out property <string> wallpaper-path;
     in property <string> wallpaper-info;
     in property <bool> wallpaper-can-restore;
+    in property <string> clock-text;
+    in-out property <bool> clock-widget-enabled;
     callback windows-dark-toggled(bool);
     callback taskbar-hide-toggled(bool);
     callback taskbar-mode-selected(string);
     callback wallpaper-apply(string);
     callback wallpaper-restore();
     callback app-theme-toggled(bool);
+    callback clock-widget-toggled(bool);
     callback restore-windows-default();
     property <int> page: 0;
     in-out property <bool> desktop-expanded: true;
@@ -94,8 +97,13 @@ export component AppWindow inherits Window {
             }
             if root.page == 3: VerticalLayout { spacing: 12px;
                 Text { text: "Widgets"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
-                Card { title: "Desktop widgets"; detail: root.widgets-status; }
-                Card { title: "Profile support"; detail: "Widget declarations can be stored in rice.toml; rendering and placement are not implemented yet."; }
+                Text { text: "Manage desktop widgets independently from wallpaper."; color: Palette.foreground; opacity: 0.75; }
+                Rectangle { background: Palette.control-background; border-radius: 6px; VerticalLayout { padding: 14px; spacing: 8px;
+                    Text { text: "Clock"; font-size: 17px; font-weight: 600; color: Palette.foreground; }
+                    CheckBox { text: "Enable clock widget preview"; checked <=> root.clock-widget-enabled; toggled => { root.clock-widget-toggled(self.checked); } }
+                    if root.clock-widget-enabled: Text { text: root.clock-text; font-size: 36px; font-weight: 700; color: Palette.foreground; }
+                    Text { text: "This first widget is rendered in Winux. A free-floating desktop widget still needs Windows window-layer integration."; color: Palette.foreground; opacity: 0.7; wrap: word-wrap; }
+                } }
             }
             if root.page == 4: VerticalLayout { spacing: 12px;
                 Text { text: "Windows"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
