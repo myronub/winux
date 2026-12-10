@@ -44,6 +44,6 @@ fn read_wallpaper() -> Result<String, WallpaperError> {
 fn set_wallpaper(path: &str) -> Result<(), WallpaperError> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SystemParametersInfoW};
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-    let ok = unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wide.as_ptr().cast(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
+    let ok = unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wide.as_ptr().cast_mut().cast(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
     if ok == 0 { Err(WallpaperError::Windows("Windows rejected the wallpaper path".into())) } else { Ok(()) }
 }
