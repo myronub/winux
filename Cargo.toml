@@ -5,7 +5,7 @@ edition = "2024"
 default-run = "winux"
 
 [workspace]
-members = ["crates/winux-core", "crates/winux-engine", "experiments/egui-gui"]
+members = ["crates/winux-core", "crates/winux-engine"]
 
 [dependencies]
 eframe = "0.33"

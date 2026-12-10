@@ -3829,14 +3829,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "winux-egui"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "winux-engine"
 version = "0.1.0"
 dependencies = [
