@@ -17,7 +17,7 @@ impl Wallpaper {
         #[cfg(not(windows))] { let _ = candidate; return Err(WallpaperError::Unsupported); }
         #[cfg(windows)] {
             if !self.backup.exists() {
-                let old = read_wallpaper().unwrap_or_default();
+                let old = read_wallpaper()?;
                 if let Some(parent) = self.backup.parent() { std::fs::create_dir_all(parent).map_err(WallpaperError::Io)?; }
                 std::fs::write(&self.backup, old).map_err(WallpaperError::Io)?;
             }

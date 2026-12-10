@@ -79,6 +79,10 @@ fn profile_status(profile: &ProfileStore) -> String {
 fn refresh(ui: &AppWindow, s: &Settings, result: Result<(), CoreError>) {
     ui.set_windows_supported(cfg!(windows));
     ui.set_profile_status(profile_status(&s.profile).into());
+    if let Ok(profile) = s.profile.load() {
+        ui.set_app_dark(profile.appearance.mode == "dark");
+        ui.set_wallpaper_path(profile.appearance.wallpaper.unwrap_or_default().into());
+    }
     ui.set_wallpaper_can_restore(s.wallpaper.can_revert());
     ui.set_wallpaper_info(if cfg!(windows) { "Choose a local image, then apply. Winux keeps the original wallpaper for recovery." } else { "Windows only: wallpaper changes are unavailable on this computer." }.into());
     ui.set_error(
@@ -109,8 +113,9 @@ fn refresh(ui: &AppWindow, s: &Settings, result: Result<(), CoreError>) {
     }
     if let Ok(hidden) = s.taskbar.current() {
         ui.set_taskbar_hide(hidden);
+        ui.set_taskbar_mode(if hidden { "Auto-hide" } else { "Default" }.into());
     }
-    ui.set_can_restore(s.theme.can_revert() || s.taskbar.can_revert());
+    ui.set_can_restore(s.theme.can_revert() || s.taskbar.can_revert() || s.wallpaper.can_revert());
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -118,6 +123,15 @@ fn main() -> Result<(), slint::PlatformError> {
     // Rc<RefCell<..>> lets several callbacks share and change the same settings.
     let settings = Rc::new(RefCell::new(make_settings()));
     refresh(&ui, &settings.borrow(), Ok(()));
+
+    let (weak, s) = (ui.as_weak(), settings.clone());
+    ui.on_app_theme_toggled(move |dark| {
+        let result = s.borrow().profile.load().map_err(|e| CoreError::Profile(e.to_string())).and_then(|mut p| {
+            p.appearance.mode = if dark { "dark" } else { "light" }.into();
+            s.borrow().profile.save(&p).map_err(|e| CoreError::Profile(e.to_string()))
+        });
+        if let Some(ui) = weak.upgrade() { refresh(&ui, &s.borrow(), result); }
+    });
 
     let (weak, s) = (ui.as_weak(), settings.clone());
     ui.on_windows_dark_toggled(move |dark| {
@@ -161,25 +175,59 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let (weak, s) = (ui.as_weak(), settings.clone());
+    ui.on_taskbar_mode_selected(move |mode| {
+        let hide = mode == "Auto-hide";
+        let result = s.borrow_mut().taskbar.apply(hide);
+        if result.is_ok() {
+            let st = s.borrow();
+            if let Ok(mut profile) = st.profile.load() {
+                profile.taskbar.auto_hide = hide;
+                if let Err(e) = st.profile.save(&profile) {
+                    if let Some(ui) = weak.upgrade() { refresh(&ui, &st, Err(CoreError::Profile(e.to_string()))); }
+                    return;
+                }
+            }
+        }
+        if let Some(ui) = weak.upgrade() { refresh(&ui, &s.borrow(), result); }
+    });
+
+    let (weak, s) = (ui.as_weak(), settings.clone());
     ui.on_restore_windows_default(move || {
         // Try both even if the first fails, then report the first error (if any).
         let mut st = s.borrow_mut();
         let r1 = st.theme.revert();
         let r2 = st.taskbar.revert();
+        let r3 = st.wallpaper.revert().map_err(|e| CoreError::Store(e.to_string()));
         drop(st);
         if let Some(ui) = weak.upgrade() {
-            refresh(&ui, &s.borrow(), r1.and(r2));
+            refresh(&ui, &s.borrow(), r1.and(r2).and(r3));
         }
     });
 
     let (weak, s) = (ui.as_weak(), settings.clone());
     ui.on_wallpaper_apply(move |path| {
-        let result = s.borrow().wallpaper.apply(path.as_str()).map_err(|e| CoreError::Store(e.to_string()));
+        let result = (|| {
+            let st = s.borrow();
+            let original = st.profile.load().map_err(|e| CoreError::Profile(e.to_string()))?;
+            let mut updated = original.clone();
+            updated.appearance.wallpaper = Some(path.to_string());
+            st.profile.save(&updated).map_err(|e| CoreError::Profile(e.to_string()))?;
+            if let Err(e) = st.wallpaper.apply(path.as_str()) {
+                let _ = st.profile.save(&original);
+                return Err(CoreError::Store(e.to_string()));
+            }
+            Ok(())
+        })();
         if let Some(ui) = weak.upgrade() { refresh(&ui, &s.borrow(), result); }
     });
     let (weak, s) = (ui.as_weak(), settings.clone());
     ui.on_wallpaper_restore(move || {
-        let result = s.borrow().wallpaper.revert().map_err(|e| CoreError::Store(e.to_string()));
+        let result = s.borrow().wallpaper.revert().map_err(|e| CoreError::Store(e.to_string())).and_then(|()| {
+            let st = s.borrow();
+            let mut profile = st.profile.load().map_err(|e| CoreError::Profile(e.to_string()))?;
+            profile.appearance.wallpaper = None;
+            st.profile.save(&profile).map_err(|e| CoreError::Profile(e.to_string()))
+        });
         if let Some(ui) = weak.upgrade() { refresh(&ui, &s.borrow(), result); }
     });
 

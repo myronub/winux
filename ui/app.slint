@@ -45,9 +45,11 @@ export component AppWindow inherits Window {
     callback taskbar-mode-selected(string);
     callback wallpaper-apply(string);
     callback wallpaper-restore();
+    callback app-theme-toggled(bool);
     callback restore-windows-default();
     property <int> page: 0;
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    in-out property <bool> desktop-expanded: true;
+    init => { Palette.color-scheme = root.app-dark ? ColorScheme.dark : ColorScheme.light; }
     changed app-dark => { Palette.color-scheme = root.app-dark ? ColorScheme.dark : ColorScheme.light; }
     background: Palette.background;
     HorizontalLayout {
@@ -59,10 +61,10 @@ export component AppWindow inherits Window {
                 NavItem { label: "Welcome"; selected: root.page == 0; clicked => { root.page = 0; } }
                 Rectangle { height: 1px; background: Palette.control-background; }
                 Text { text: "general tweaks"; font-size: 11px; font-weight: 600; color: Palette.foreground; opacity: 0.7; height: 24px; vertical-alignment: center; }
-                NavItem { label: "⌄  Desktop"; selected: false; clicked => { } }
-                NavItem { label: "    Taskbar"; selected: root.page == 1; clicked => { root.page = 1; } }
-                NavItem { label: "    Wallpaper"; selected: root.page == 2; clicked => { root.page = 2; } }
-                NavItem { label: "    Widgets"; selected: root.page == 3; clicked => { root.page = 3; } }
+                NavItem { label: root.desktop-expanded ? "⌄  Desktop" : "›  Desktop"; selected: false; clicked => { root.desktop-expanded = !root.desktop-expanded; } }
+                if root.desktop-expanded: NavItem { label: "    Taskbar"; selected: root.page == 1; clicked => { root.page = 1; } }
+                if root.desktop-expanded: NavItem { label: "    Wallpaper"; selected: root.page == 2; clicked => { root.page = 2; } }
+                if root.desktop-expanded: NavItem { label: "    Widgets"; selected: root.page == 3; clicked => { root.page = 3; } }
                 NavItem { label: "Windows"; selected: root.page == 4; clicked => { root.page = 4; } }
                 NavItem { label: "Settings"; selected: root.page == 5; clicked => { root.page = 5; } }
             }
@@ -106,7 +108,7 @@ export component AppWindow inherits Window {
             }
             if root.page == 5: VerticalLayout { spacing: 12px;
                 Text { text: "Settings & Recovery"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
-                CheckBox { text: "Dark Winux theme"; checked <=> root.app-dark; }
+                CheckBox { text: "Dark Winux theme"; checked <=> root.app-dark; toggled => { root.app-theme-toggled(self.checked); } }
                 CheckBox { text: "Windows apps use dark mode"; checked <=> root.windows-dark; enabled: root.windows-supported; toggled => { root.windows-dark-toggled(self.checked); } }
                 Button { text: "Restore Windows defaults"; enabled: root.windows-supported && root.can-restore; clicked => { root.restore-windows-default(); } }
                 Text { text: root.error; color: #d13438; wrap: word-wrap; }
