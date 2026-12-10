@@ -54,13 +54,17 @@ export component AppWindow inherits Window {
         Rectangle { width: 210px; background: Palette.alternate-background;
             VerticalLayout { padding: 14px; spacing: 5px; alignment: start;
                 Text { text: "winux"; font-size: 22px; font-weight: 700; color: Palette.foreground; height: 48px; vertical-alignment: center; }
+                Rectangle { height: 1px; background: Palette.control-background; }
+                Text { text: "getting started"; font-size: 11px; font-weight: 600; color: Palette.foreground; opacity: 0.7; height: 24px; vertical-alignment: center; }
                 NavItem { label: "Welcome"; selected: root.page == 0; clicked => { root.page = 0; } }
-                Text { text: "getting started"; font-size: 11px; color: Palette.foreground; opacity: 0.7; height: 30px; vertical-alignment: center; }
-                NavItem { label: "Taskbar"; selected: root.page == 1; clicked => { root.page = 1; } }
-                NavItem { label: "Wallpaper"; selected: root.page == 2; clicked => { root.page = 2; } }
-                NavItem { label: "Widgets"; selected: root.page == 3; clicked => { root.page = 3; } }
+                Rectangle { height: 1px; background: Palette.control-background; }
+                Text { text: "general tweaks"; font-size: 11px; font-weight: 600; color: Palette.foreground; opacity: 0.7; height: 24px; vertical-alignment: center; }
+                NavItem { label: "⌄  Desktop"; selected: false; clicked => { } }
+                NavItem { label: "    Taskbar"; selected: root.page == 1; clicked => { root.page = 1; } }
+                NavItem { label: "    Wallpaper"; selected: root.page == 2; clicked => { root.page = 2; } }
+                NavItem { label: "    Widgets"; selected: root.page == 3; clicked => { root.page = 3; } }
                 NavItem { label: "Windows"; selected: root.page == 4; clicked => { root.page = 4; } }
-                Text { text: "general tweaks"; font-size: 11px; color: Palette.foreground; opacity: 0.7; height: 28px; vertical-alignment: center; }
+                NavItem { label: "Settings"; selected: root.page == 5; clicked => { root.page = 5; } }
             }
         }
         VerticalLayout { padding: 30px; spacing: 14px; alignment: start;
@@ -93,8 +97,12 @@ export component AppWindow inherits Window {
             }
             if root.page == 4: VerticalLayout { spacing: 12px;
                 Text { text: "Windows"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
-                Card { title: "Window chrome"; detail: root.windows-page-status; }
-                Card { title: "Animations & behavior"; detail: "Smoke, wobble, burn, borderless windows, and custom title bars are prototypes only; no unsupported shell hooks are applied."; }
+                Text { text: "Window Chrome"; font-size: 18px; font-weight: 600; color: Palette.foreground; }
+                Text { text: "Customize title bars and window buttons."; color: Palette.foreground; opacity: 0.75; }
+                Text { text: "Animations"; font-size: 18px; font-weight: 600; color: Palette.foreground; }
+                Text { text: "Smoke, wobble, burn and other animations."; color: Palette.foreground; opacity: 0.75; }
+                Text { text: "Window Behavior"; font-size: 18px; font-weight: 600; color: Palette.foreground; }
+                Text { text: "Borderless windows. These controls are not implemented yet."; color: Palette.foreground; opacity: 0.75; }
             }
             if root.page == 5: VerticalLayout { spacing: 12px;
                 Text { text: "Settings & Recovery"; font-size: 28px; font-weight: 700; color: Palette.foreground; }
