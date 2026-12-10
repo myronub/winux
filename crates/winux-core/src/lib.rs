@@ -9,6 +9,7 @@ mod profile;
 mod store;
 mod taskbar;
 mod theme_setting;
+mod wallpaper;
 #[cfg(windows)]
 mod windows_store;
 #[cfg(windows)]
@@ -23,6 +24,7 @@ pub use profile::{
 pub use store::{InMemoryStore, SettingStore};
 pub use taskbar::{InMemoryTaskbar, TaskbarAutoHide, TaskbarStore};
 pub use theme_setting::{AppsTheme, Backup, WindowsAppTheme};
+pub use wallpaper::{Wallpaper, WallpaperError};
 #[cfg(windows)]
 pub use windows_store::{RegistryStore, broadcast_theme_change};
 #[cfg(windows)]

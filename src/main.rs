@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 slint::include_modules!(); // brings in the `AppWindow` type generated from ui/app.slint
 
-use winux_core::{AppsTheme, CoreError, ProfileStore, TaskbarAutoHide, WindowsAppTheme};
+use winux_core::{AppsTheme, CoreError, ProfileStore, TaskbarAutoHide, Wallpaper, WindowsAppTheme};
 
 // On Windows we use the real stores. Elsewhere we use in-memory stand-ins that are never
 // reachable from the UI (the Windows switches are disabled there).
@@ -24,6 +24,7 @@ struct Settings {
     theme: WindowsAppTheme<ThemeStore>,
     taskbar: TaskbarAutoHide<TaskbarStore>,
     profile: ProfileStore,
+    wallpaper: Wallpaper,
 }
 
 /// Backups live in the user's config folder, e.g. %APPDATA%\Winux on Windows.
@@ -55,6 +56,7 @@ fn make_settings() -> Settings {
         theme: WindowsAppTheme::new(theme_store, dir.join("apps-theme-backup.json"), notify),
         taskbar: TaskbarAutoHide::new(taskbar_store, dir.join("taskbar-backup.json")),
         profile,
+        wallpaper: Wallpaper::new(dir.join("wallpaper-backup.txt")),
     }
 }
 
@@ -77,6 +79,8 @@ fn profile_status(profile: &ProfileStore) -> String {
 fn refresh(ui: &AppWindow, s: &Settings, result: Result<(), CoreError>) {
     ui.set_windows_supported(cfg!(windows));
     ui.set_profile_status(profile_status(&s.profile).into());
+    ui.set_wallpaper_can_restore(s.wallpaper.can_revert());
+    ui.set_wallpaper_info(if cfg!(windows) { "Choose a local image, then apply. Winux keeps the original wallpaper for recovery." } else { "Windows only: wallpaper changes are unavailable on this computer." }.into());
     ui.set_error(
         result
             .err()
@@ -166,6 +170,17 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &s.borrow(), r1.and(r2));
         }
+    });
+
+    let (weak, s) = (ui.as_weak(), settings.clone());
+    ui.on_wallpaper_apply(move |path| {
+        let result = s.borrow().wallpaper.apply(path.as_str()).map_err(|e| CoreError::Store(e.to_string()));
+        if let Some(ui) = weak.upgrade() { refresh(&ui, &s.borrow(), result); }
+    });
+    let (weak, s) = (ui.as_weak(), settings.clone());
+    ui.on_wallpaper_restore(move || {
+        let result = s.borrow().wallpaper.revert().map_err(|e| CoreError::Store(e.to_string()));
+        if let Some(ui) = weak.upgrade() { refresh(&ui, &s.borrow(), result); }
     });
 
     ui.run()
