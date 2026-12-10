@@ -73,6 +73,7 @@ export component AppWindow inherits Window {
     in-out property <bool> taskbar-hide;        // taskbar auto-hides
     in property <bool> can-restore;             // at least one Windows setting has a backup
     in property <string> error;                 // empty = no error
+    in property <string> profile-status;        // active hand-editable .winux profile
 
     // ---- events to Rust ----
     callback windows-dark-toggled(bool);
@@ -133,6 +134,14 @@ export component AppWindow inherits Window {
                         padding: 16px; alignment: center; spacing: 2px;
                         Text { text: "Windows apps theme"; font-size: 14px; font-weight: 600; color: Palette.foreground; }
                         Text { text: root.windows-status; font-size: 12px; color: Palette.foreground; opacity: 0.7; }
+                    }
+                }
+                Rectangle {
+                    height: 76px; border-radius: 8px; background: Palette.control-background;
+                    VerticalLayout {
+                        padding: 16px; alignment: center; spacing: 2px;
+                        Text { text: "Active .winux profile"; font-size: 14px; font-weight: 600; color: Palette.foreground; }
+                        Text { text: root.profile-status; font-size: 12px; color: Palette.foreground; opacity: 0.7; wrap: word-wrap; }
                     }
                 }
             }

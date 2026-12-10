@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 slint::include_modules!(); // brings in the `AppWindow` type generated from ui/app.slint
 
-use winux_core::{AppsTheme, CoreError, TaskbarAutoHide, WindowsAppTheme};
+use winux_core::{AppsTheme, CoreError, ProfileStore, TaskbarAutoHide, WindowsAppTheme};
 
 // On Windows we use the real stores. Elsewhere we use in-memory stand-ins that are never
 // reachable from the UI (the Windows switches are disabled there).
@@ -23,6 +23,7 @@ type TaskbarStore = winux_core::InMemoryTaskbar;
 struct Settings {
     theme: WindowsAppTheme<ThemeStore>,
     taskbar: TaskbarAutoHide<TaskbarStore>,
+    profile: ProfileStore,
 }
 
 /// Backups live in the user's config folder, e.g. %APPDATA%\Winux on Windows.
@@ -36,6 +37,8 @@ fn backup_dir() -> PathBuf {
 
 fn make_settings() -> Settings {
     let dir = backup_dir();
+    let profile = ProfileStore::open(dir.join("profiles").join("Default.winux"))
+        .expect("the built-in profile path always ends in .winux");
     #[cfg(windows)]
     let (theme_store, notify, taskbar_store): (ThemeStore, Box<dyn Fn()>, TaskbarStore) = (
         winux_core::RegistryStore,
@@ -51,13 +54,36 @@ fn make_settings() -> Settings {
     Settings {
         theme: WindowsAppTheme::new(theme_store, dir.join("apps-theme-backup.json"), notify),
         taskbar: TaskbarAutoHide::new(taskbar_store, dir.join("taskbar-backup.json")),
+        profile,
+    }
+}
+
+/// A profile is configuration only. Creating or editing it never applies a Windows change;
+/// the existing, explicit switches remain the only path that changes the operating system.
+fn profile_status(profile: &ProfileStore) -> String {
+    if !profile.profile_file().exists() {
+        return match profile.initialize("Default") {
+            Ok(p) => format!("{} — created at {}", p.name, profile.root().display()),
+            Err(e) => format!("Could not create the default profile: {e}"),
+        };
+    }
+    match profile.load() {
+        Ok(p) => format!("{} — {}", p.name, profile.root().display()),
+        Err(e) => format!("Profile needs attention: {e}"),
     }
 }
 
 /// Push the current real state into the window. `result` is the outcome of the last action.
 fn refresh(ui: &AppWindow, s: &Settings, result: Result<(), CoreError>) {
     ui.set_windows_supported(cfg!(windows));
-    ui.set_error(result.err().map(|e| e.to_string()).unwrap_or_default().into());
+    ui.set_profile_status(profile_status(&s.profile).into());
+    ui.set_error(
+        result
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default()
+            .into(),
+    );
     if !cfg!(windows) {
         ui.set_windows_status("Not available - Winux is not running on Windows".into());
         ui.set_can_restore(false);
@@ -66,7 +92,14 @@ fn refresh(ui: &AppWindow, s: &Settings, result: Result<(), CoreError>) {
     match s.theme.current() {
         Ok(t) => {
             ui.set_windows_dark(t == AppsTheme::Dark);
-            ui.set_windows_status(if t == AppsTheme::Dark { "Dark" } else { "Light" }.into());
+            ui.set_windows_status(
+                if t == AppsTheme::Dark {
+                    "Dark"
+                } else {
+                    "Light"
+                }
+                .into(),
+            );
         }
         Err(e) => ui.set_windows_status(e.to_string().into()),
     }
@@ -84,7 +117,11 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let (weak, s) = (ui.as_weak(), settings.clone());
     ui.on_windows_dark_toggled(move |dark| {
-        let theme = if dark { AppsTheme::Dark } else { AppsTheme::Light };
+        let theme = if dark {
+            AppsTheme::Dark
+        } else {
+            AppsTheme::Light
+        };
         let result = s.borrow_mut().theme.apply(theme);
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &s.borrow(), result);
@@ -93,7 +130,27 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let (weak, s) = (ui.as_weak(), settings.clone());
     ui.on_taskbar_hide_toggled(move |hide| {
-        let result = s.borrow_mut().taskbar.apply(hide);
+        let result = (|| {
+            let mut settings = s.borrow_mut();
+            // Write the profile first. A failed disk write must never make a Windows change.
+            let original = settings
+                .profile
+                .load()
+                .map_err(|e| CoreError::Profile(e.to_string()))?;
+            let mut profile = original.clone();
+            profile.taskbar.auto_hide = hide;
+            settings
+                .profile
+                .save(&profile)
+                .map_err(|e| CoreError::Profile(e.to_string()))?;
+            // If Windows rejects the change, put rice.toml back as it was. The taskbar
+            // implementation itself has its own recovery backup.
+            if let Err(error) = settings.taskbar.apply(hide) {
+                let _ = settings.profile.save(&original);
+                return Err(error);
+            }
+            Ok(())
+        })();
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &s.borrow(), result);
         }
