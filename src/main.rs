@@ -6,8 +6,11 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use winux_core::{
-    AppsTheme, ProfileStore, RiceProfile, TaskbarAutoHide, Wallpaper, WidgetConfig, WindowsAppTheme,
+    AppsTheme, ProfileStore, RiceProfile, TaskbarAutoHide, Wallpaper, WidgetConfig,
+    WindowRuleConfig, WindowsAppTheme,
 };
+#[cfg(any(windows, test))]
+use winux_engine::settings::EngineSettings;
 
 #[cfg(windows)]
 type ThemeStore = winux_core::RegistryStore;
@@ -43,6 +46,12 @@ struct Winux {
     command_query: String,
     command_open: bool,
     desktop_open: bool,
+    rule_pattern: String,
+    rule_match_field: String,
+    rule_float: bool,
+    rule_borderless: bool,
+    #[cfg(windows)]
+    window_engine: Option<winux_engine::win::EngineHandle>,
 }
 
 fn data_dir() -> PathBuf {
@@ -53,13 +62,52 @@ fn data_dir() -> PathBuf {
         .join("Winux")
 }
 
+fn load_profile(profile: &ProfileStore) -> Result<RiceProfile, String> {
+    profile.load().map_err(|e| e.to_string())
+}
+
+#[cfg(any(windows, test))]
+fn settings_for_profile(profile: &RiceProfile) -> Result<EngineSettings, String> {
+    let accent = profile.appearance.accent.trim();
+    if accent.contains('\n') || accent.contains('\r') {
+        return Err("accent color cannot contain a newline".into());
+    }
+    let mut text = format!(
+        "general {{\n titlebar_colors = {}\n active_border = {accent}\n inactive_border = #444444\n}}\n\
+         animations {{\n enabled = {}\n}}\n\
+         bind = ALT, T, tile\nbind = ALT SHIFT, T, untile\nbind = ALT SHIFT, E, quit\n",
+        profile.window_manager.style_titlebars,
+        profile.window_manager.animate_tiling
+    );
+    for rule in &profile.window_manager.rules {
+        if rule.pattern.trim().is_empty()
+            || rule.pattern.contains('\n')
+            || rule.pattern.contains('\r')
+        {
+            return Err("window rule patterns must be non-empty and on one line".into());
+        }
+        let selector = format!("{}:{}", rule.match_field, rule.pattern.trim());
+        if rule.float {
+            text.push_str(&format!("windowrule = float, {selector}\n"));
+        }
+        if rule.borderless {
+            text.push_str(&format!("windowrule = borderless, {selector}\n"));
+        }
+    }
+    let config = winux_core::Config::parse(&text).map_err(|e| e.to_string())?;
+    EngineSettings::from_config(&config).map_err(|errors| errors.join("\n"))
+}
+
 impl Winux {
     fn new() -> Self {
         let dir = data_dir();
         let profile = ProfileStore::open(dir.join("profiles").join("Default.winux"))
             .expect("built-in profile path");
+        let mut error = String::new();
         if !profile.profile_file().exists() {
-            let _ = profile.initialize("Default");
+            if let Err(e) = profile.initialize("Default") {
+                error = e.to_string();
+            }
         }
         #[cfg(windows)]
         let (store, notify, taskbar_store) = (
@@ -76,38 +124,54 @@ impl Winux {
         let theme = WindowsAppTheme::new(store, dir.join("apps-theme-backup.json"), notify);
         let taskbar = TaskbarAutoHide::new(taskbar_store, dir.join("taskbar-backup.json"));
         let wallpaper = Wallpaper::new(dir.join("wallpaper-backup.txt"));
-        let wallpaper_path = profile
-            .load()
-            .ok()
-            .and_then(|p| p.appearance.wallpaper)
-            .unwrap_or_default();
+        let wallpaper_path = match load_profile(&profile) {
+            Ok(p) => p.appearance.wallpaper.unwrap_or_default(),
+            Err(e) => {
+                if error.is_empty() {
+                    error = e.to_string();
+                }
+                String::new()
+            }
+        };
         Self {
             page: Page::Welcome,
             profile,
             taskbar,
             theme,
             wallpaper,
-            error: String::new(),
+            error,
             wallpaper_path,
             import_path: String::new(),
             export_path: String::new(),
             command_query: String::new(),
             command_open: false,
             desktop_open: true,
+            rule_pattern: String::new(),
+            rule_match_field: "class".into(),
+            rule_float: true,
+            rule_borderless: false,
+            #[cfg(windows)]
+            window_engine: None,
         }
     }
     fn save_profile(&self, p: &RiceProfile) -> Result<(), String> {
         self.profile.save(p).map_err(|e| e.to_string())
     }
     fn set_taskbar(&mut self, hide: bool) {
+        if !cfg!(windows) {
+            self.error = "Taskbar changes require Windows.".into();
+            return;
+        }
         let result = (|| {
             let original = self.profile.load().map_err(|e| e.to_string())?;
             let mut next = original.clone();
             next.taskbar.auto_hide = hide;
             self.save_profile(&next)?;
             if let Err(e) = self.taskbar.apply(hide) {
-                let _ = self.save_profile(&original);
-                return Err(e.to_string());
+                return Err(match self.save_profile(&original) {
+                    Ok(()) => e.to_string(),
+                    Err(rollback) => format!("{e}; also failed to restore the previous profile: {rollback}"),
+                });
             }
             Ok(())
         })();
@@ -120,8 +184,10 @@ impl Winux {
             next.appearance.wallpaper = Some(self.wallpaper_path.clone());
             self.save_profile(&next)?;
             if let Err(e) = self.wallpaper.apply(&self.wallpaper_path) {
-                let _ = self.save_profile(&original);
-                return Err(e.to_string());
+                return Err(match self.save_profile(&original) {
+                    Ok(()) => e.to_string(),
+                    Err(rollback) => format!("{e}; also failed to restore the previous profile: {rollback}"),
+                });
             }
             Ok(())
         })();
@@ -136,6 +202,35 @@ impl Winux {
             .flatten()
             .collect::<Vec<_>>()
             .join("\n");
+    }
+    fn toggle_window_engine(&mut self, profile: &RiceProfile) {
+        #[cfg(windows)]
+        {
+            if let Some(engine) = self.window_engine.as_mut() {
+                match engine.stop() {
+                    Ok(()) => {
+                        self.window_engine = None;
+                        self.error.clear();
+                    }
+                    Err(error) => self.error = error,
+                }
+                return;
+            }
+            match settings_for_profile(profile).and_then(|settings| {
+                winux_engine::win::EngineHandle::start(settings)
+            }) {
+                Ok(engine) => {
+                    self.window_engine = Some(engine);
+                    self.error.clear();
+                }
+                Err(error) => self.error = error,
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = profile;
+            self.error = "Window management requires Windows.".into();
+        }
     }
     fn page_title(&self) -> &'static str {
         match self.page {
@@ -296,26 +391,34 @@ impl Winux {
                 ui.separator();
                 ui.add_space(8.0);
                 ui.heading("position & visibility");
-                let mut hide = self.taskbar.current().unwrap_or(false);
+                let (mut hide, taskbar_error) = match self.taskbar.current() {
+                    Ok(hide) => (hide, None),
+                    Err(e) => (false, Some(e.to_string())),
+                };
+                let taskbar_available = cfg!(windows) && taskbar_error.is_none();
+                if let Some(error) = taskbar_error {
+                    self.error = error;
+                }
                 Self::group(ui, |ui| {
                     ui.set_max_width(360.0);
-                    ui.label("Taskbar behavior");
-                    let selected = if hide {
-                        "2. popup on hover"
-                    } else {
-                        "1. default state"
-                    };
-                    egui::ComboBox::from_id_salt("taskbar_mode")
-                        .selected_text(selected)
-                        .width(260.0)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut hide, false, "1. default state");
-                            ui.selectable_value(&mut hide, true, "2. popup on hover");
-                        });
-                    if ui.button("Apply changes").clicked() {
-                        self.set_taskbar(hide);
+                    ui.add_enabled_ui(taskbar_available, |ui| {
+                        ui.label("Taskbar behavior");
+                        let selected = if hide { "2. popup on hover" } else { "1. default state" };
+                        egui::ComboBox::from_id_salt("taskbar_mode")
+                            .selected_text(selected)
+                            .width(260.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut hide, false, "1. default state");
+                                ui.selectable_value(&mut hide, true, "2. popup on hover");
+                            });
+                        if ui.button("Apply changes").clicked() {
+                            self.set_taskbar(hide);
+                        }
+                        ui.label("Changes are backed up and can be restored.");
+                    });
+                    if !cfg!(windows) {
+                        ui.label("Taskbar changes require Windows.");
                     }
-                    ui.label("Changes are backed up and can be restored.");
                 });
                 ui.add_space(16.0);
                 ui.heading("Animations");
@@ -347,15 +450,20 @@ impl Winux {
                             )
                             .clicked()
                         {
-                            let result = self.wallpaper.revert().map_err(|e| e.to_string());
-                            if result.is_ok() {
-                                if let Ok(mut p) = self.profile.load() {
-                                    p.appearance.wallpaper = None;
-                                    let _ = self.profile.save(&p);
-                                }
-                                self.wallpaper_path.clear();
+                            match self.wallpaper.revert() {
+                                Ok(()) => match self.profile.load() {
+                                    Ok(mut p) => {
+                                        p.appearance.wallpaper = None;
+                                        self.error = match self.profile.save(&p) {
+                                            Ok(()) => String::new(),
+                                            Err(e) => e.to_string(),
+                                        };
+                                        self.wallpaper_path.clear();
+                                    }
+                                    Err(e) => self.error = e.to_string(),
+                                },
+                                Err(e) => self.error = e.to_string(),
                             }
-                            self.error = result.err().unwrap_or_default();
                         }
                     });
                     ui.label(if cfg!(windows) {
@@ -371,31 +479,29 @@ impl Winux {
             Page::Widgets => {
                 ui.separator();
                 ui.label("Manage desktop widgets independently from wallpaper.");
-                let mut p = self
-                    .profile
-                    .load()
-                    .unwrap_or_else(|_| RiceProfile::new("Default"));
-                let before = p.clone();
-                let mut clock = p.widgets.iter().any(|w| w.id == "clock" && w.enabled);
-                Self::group(ui, |ui| {
-                    ui.label(egui::RichText::new("CLOCK").strong());
-                    ui.checkbox(&mut clock, "Enable clock preview");
-                    if clock {
-                        ui.heading(clock_utc());
+                match load_profile(&self.profile) {
+                    Ok(mut p) => {
+                        let before = p.clone();
+                        let mut clock = p.widgets.iter().any(|w| w.id == "clock" && w.enabled);
+                        Self::group(ui, |ui| {
+                            ui.label(egui::RichText::new("CLOCK").strong());
+                            ui.checkbox(&mut clock, "Enable clock preview");
+                            if clock {
+                                ui.heading(clock_utc());
+                            }
+                            ui.label("This preview lives in Winux; floating desktop placement is not implemented.");
+                        });
+                        p.widgets.retain(|w| w.id != "clock");
+                        if clock {
+                            p.widgets.push(WidgetConfig { id: "clock".into(), enabled: true });
+                        }
+                        if p != before {
+                            if let Err(e) = self.profile.save(&p) {
+                                self.error = e.to_string();
+                            }
+                        }
                     }
-                    ui.label("This preview lives in Winux; floating desktop placement is not implemented.");
-                });
-                p.widgets.retain(|w| w.id != "clock");
-                if clock {
-                    p.widgets.push(WidgetConfig {
-                        id: "clock".into(),
-                        enabled: true,
-                    });
-                }
-                if p != before {
-                    if let Err(e) = self.profile.save(&p) {
-                        self.error = e.to_string();
-                    }
+                    Err(e) => self.error = e.to_string(),
                 }
             }
             Page::Windows => {
@@ -428,42 +534,169 @@ impl Winux {
                     });
                 });
                 ui.add_space(12.0);
-                ui.heading("Window Chrome");
-                ui.label("Title bars and window buttons are not implemented for other apps.");
-                ui.add_space(12.0);
-                ui.heading("Animations");
-                ui.label("Window open, close, minimize and restore effects are not implemented.");
-                ui.add_space(12.0);
-                ui.heading("Window Behavior");
-                ui.label("Borderless windows and per-app rules are not implemented.");
-            }
-            Page::Appearance => {
-                let mut p = self
-                    .profile
-                    .load()
-                    .unwrap_or_else(|_| RiceProfile::new("Default"));
-                let before = p.clone();
-                Self::group(ui, |ui| {
-                    ui.label("Winux appearance");
-                    egui::ComboBox::from_label("Color mode")
-                        .selected_text(&p.appearance.mode)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut p.appearance.mode, "system".into(), "System");
-                            ui.selectable_value(&mut p.appearance.mode, "light".into(), "Light");
-                            ui.selectable_value(&mut p.appearance.mode, "dark".into(), "Dark");
+                match load_profile(&self.profile) {
+                    Ok(mut p) => {
+                        let before = p.clone();
+                        ui.heading("Window Chrome");
+                        Self::group(ui, |ui| {
+                            ui.checkbox(
+                                &mut p.window_manager.style_titlebars,
+                                "Color native title bars and borders",
+                            );
+                            ui.label("Uses the profile accent color. Native Windows buttons are preserved.");
                         });
-                    ui.label("Accent color (hex)");
-                    ui.text_edit_singleline(&mut p.appearance.accent);
-                    if parse_hex(&p.appearance.accent).is_none() {
-                        ui.colored_label(egui::Color32::LIGHT_RED, "Use a color such as #4cc2ff.");
+                        ui.add_space(12.0);
+                        ui.heading("Animations");
+                        Self::group(ui, |ui| {
+                            ui.checkbox(
+                                &mut p.window_manager.animate_tiling,
+                                "Animate tiling layout moves",
+                            );
+                            ui.label("Other apps control their own open, close, minimize and restore transitions.");
+                        });
+                        ui.add_space(12.0);
+                        ui.heading("Window Behavior");
+                        Self::group(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                egui::ComboBox::from_id_salt("rule_match_field")
+                                    .selected_text(&self.rule_match_field)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut self.rule_match_field, "class".into(), "Window class");
+                                        ui.selectable_value(&mut self.rule_match_field, "title".into(), "Title contains");
+                                    });
+                                ui.text_edit_singleline(&mut self.rule_pattern);
+                            });
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut self.rule_float, "Float");
+                                ui.checkbox(&mut self.rule_borderless, "Borderless");
+                                if ui.button("Add rule").clicked() {
+                                    if self.rule_pattern.trim().is_empty()
+                                        || (!self.rule_float && !self.rule_borderless)
+                                    {
+                                        self.error = "Enter a match pattern and select at least one rule action.".into();
+                                    } else {
+                                        p.window_manager.rules.push(WindowRuleConfig {
+                                            match_field: self.rule_match_field.clone(),
+                                            pattern: self.rule_pattern.trim().to_string(),
+                                            float: self.rule_float,
+                                            borderless: self.rule_borderless,
+                                        });
+                                        self.rule_pattern.clear();
+                                    }
+                                }
+                            });
+                            let mut remove = None;
+                            for (index, rule) in p.window_manager.rules.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    let actions = match (rule.float, rule.borderless) {
+                                        (true, true) => "float + borderless",
+                                        (true, false) => "float",
+                                        (false, true) => "borderless",
+                                        (false, false) => "no action",
+                                    };
+                                    ui.label(format!(
+                                        "{}:{} — {actions}",
+                                        rule.match_field, rule.pattern
+                                    ));
+                                    if ui.small_button("Remove").clicked() {
+                                        remove = Some(index);
+                                    }
+                                });
+                            }
+                            if let Some(index) = remove {
+                                p.window_manager.rules.remove(index);
+                            }
+                        });
+                        let profile_saved = if p != before {
+                            match self.profile.save(&p) {
+                                Ok(()) => true,
+                                Err(e) => {
+                                    self.error = e.to_string();
+                                    false
+                                }
+                            }
+                        } else {
+                            true
+                        };
+                        ui.add_space(8.0);
+                        #[cfg(windows)]
+                        let running = self.window_engine.is_some();
+                        #[cfg(not(windows))]
+                        let running = false;
+                        if ui
+                            .add_enabled(
+                                cfg!(windows) && profile_saved,
+                                egui::Button::new(if running {
+                                    "Stop window management and restore"
+                                } else {
+                                    "Start window management"
+                                }),
+                            )
+                            .clicked()
+                        {
+                            self.toggle_window_engine(&p);
+                        }
+                        #[cfg(windows)]
+                        if running {
+                            let (tile_now, restore_now) = ui
+                                .horizontal(|ui| {
+                                    (
+                                        ui.button("Tile now").clicked(),
+                                        ui.button("Restore windows").clicked(),
+                                    )
+                                })
+                                .inner;
+                            if let Some(engine) = self.window_engine.as_ref() {
+                                let result = if tile_now {
+                                    engine.tile_now()
+                                } else if restore_now {
+                                    engine.untile_now()
+                                } else {
+                                    Ok(())
+                                };
+                                if let Err(error) = result {
+                                    self.error = error;
+                                }
+                            }
+                        }
+                        if running && p != before {
+                            ui.label("Stop and restart window management to apply profile changes.");
+                        }
+                        ui.label(if cfg!(windows) {
+                            "Managed only while this app is open. Hotkeys: Alt+T to tile; Alt+Shift+T to untile."
+                        } else {
+                            "Window management requires Windows."
+                        });
                     }
-                });
-                if p != before {
-                    if let Err(e) = self.profile.save(&p) {
-                        self.error = e.to_string();
-                    }
+                    Err(e) => self.error = e,
                 }
             }
+            Page::Appearance => match load_profile(&self.profile) {
+                Ok(mut p) => {
+                    let before = p.clone();
+                    Self::group(ui, |ui| {
+                        ui.label("Winux appearance");
+                        egui::ComboBox::from_label("Color mode")
+                            .selected_text(&p.appearance.mode)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut p.appearance.mode, "system".into(), "System");
+                                ui.selectable_value(&mut p.appearance.mode, "light".into(), "Light");
+                                ui.selectable_value(&mut p.appearance.mode, "dark".into(), "Dark");
+                            });
+                        ui.label("Accent color (hex)");
+                        ui.text_edit_singleline(&mut p.appearance.accent);
+                        if parse_hex(&p.appearance.accent).is_none() {
+                            ui.colored_label(egui::Color32::LIGHT_RED, "Use a color such as #4cc2ff.");
+                        }
+                    });
+                    if p != before {
+                        if let Err(e) = self.profile.save(&p) {
+                            self.error = e.to_string();
+                        }
+                    }
+                }
+                Err(e) => self.error = e.to_string(),
+            },
             Page::Profiles => {
                 Self::group(ui, |ui| {
                     ui.label("Portable .winux profile");
@@ -551,6 +784,14 @@ fn parse_hex(value: &str) -> Option<egui::Color32> {
     let b = u8::from_str_radix(&s[4..6], 16).ok()?;
     Some(egui::Color32::from_rgb(r, g, b))
 }
+
+fn mode_is_dark(mode: &str, system_theme: Option<egui::Theme>) -> bool {
+    match mode {
+        "light" => false,
+        "dark" => true,
+        _ => system_theme.map(|theme| theme == egui::Theme::Dark).unwrap_or(true),
+    }
+}
 fn copy_profile(profile: &ProfileStore, dest: &str) -> String {
     if dest.trim().is_empty() {
         return "Choose an export folder ending in .winux.".into();
@@ -587,10 +828,11 @@ impl eframe::App for Winux {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_secs(30));
         let profile = self.profile.load().ok();
-        let dark = profile
+        let mode = profile
             .as_ref()
-            .map(|p| p.appearance.mode != "light")
-            .unwrap_or(true);
+            .map(|p| p.appearance.mode.as_str())
+            .unwrap_or("system");
+        let dark = mode_is_dark(mode, ctx.system_theme());
         let mut visuals = if dark {
             egui::Visuals::dark()
         } else {
@@ -656,4 +898,62 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(Winux::new()))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_PROFILE: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn explicit_modes_override_the_system_theme() {
+        assert!(!mode_is_dark("light", Some(egui::Theme::Dark)));
+        assert!(mode_is_dark("dark", Some(egui::Theme::Light)));
+    }
+
+    #[test]
+    fn system_mode_follows_the_os_theme_with_a_dark_fallback() {
+        assert!(!mode_is_dark("system", Some(egui::Theme::Light)));
+        assert!(mode_is_dark("system", Some(egui::Theme::Dark)));
+        assert!(mode_is_dark("system", None));
+    }
+
+    #[test]
+    fn invalid_profile_is_reported_without_being_replaced() {
+        let path = std::env::temp_dir().join(format!(
+            "winux-invalid-profile-{}-{}.winux",
+            std::process::id(),
+            NEXT_PROFILE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let profile = ProfileStore::open(path.clone()).unwrap();
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(profile.profile_file(), "not valid toml = [").unwrap();
+
+        assert!(load_profile(&profile).is_err());
+        assert_eq!(
+            std::fs::read_to_string(profile.profile_file()).unwrap(),
+            "not valid toml = ["
+        );
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn window_profile_options_produce_valid_engine_settings() {
+        let mut profile = RiceProfile::new("Test");
+        profile.window_manager.animate_tiling = true;
+        profile.window_manager.rules.push(WindowRuleConfig {
+            match_field: "title".into(),
+            pattern: "Spotify".into(),
+            float: false,
+            borderless: true,
+        });
+
+        let settings = settings_for_profile(&profile).unwrap();
+
+        assert!(settings.animate_tiling);
+        assert_eq!(settings.window_rules.len(), 1);
+        assert!(settings.window_rules[0].borderless);
+    }
 }

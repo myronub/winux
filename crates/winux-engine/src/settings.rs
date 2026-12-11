@@ -3,6 +3,59 @@
 use crate::bind::{Bind, parse_bind};
 use winux_core::Config;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowRule {
+    pub match_field: WindowMatchField,
+    pub pattern: String,
+    pub float: bool,
+    pub borderless: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowMatchField {
+    Class,
+    Title,
+}
+
+impl WindowRule {
+    pub fn matches(&self, class: &str, title: &str) -> bool {
+        match self.match_field {
+            WindowMatchField::Class => class.eq_ignore_ascii_case(&self.pattern),
+            WindowMatchField::Title => title.to_lowercase().contains(&self.pattern.to_lowercase()),
+        }
+    }
+}
+
+fn parse_window_rule(text: &str) -> Result<WindowRule, String> {
+    let (action, selector) = text
+        .split_once(',')
+        .ok_or("expected 'action, class:Name' or 'action, title:Text'")?;
+    let (field, pattern) = selector
+        .trim()
+        .split_once(':')
+        .ok_or("expected a class: or title: selector")?;
+    let pattern = pattern.trim();
+    if pattern.is_empty() {
+        return Err("window rule selector cannot be empty".into());
+    }
+    let match_field = match field.trim().to_ascii_lowercase().as_str() {
+        "class" => WindowMatchField::Class,
+        "title" => WindowMatchField::Title,
+        _ => return Err("window rule selector must start with class: or title:".into()),
+    };
+    let (float, borderless) = match action.trim().to_ascii_lowercase().as_str() {
+        "float" => (true, false),
+        "borderless" => (false, true),
+        _ => return Err("window rule action must be float or borderless".into()),
+    };
+    Ok(WindowRule {
+        match_field,
+        pattern: pattern.into(),
+        float,
+        borderless,
+    })
+}
+
 /// Windows stores colors as 0x00BBGGRR (blue first!), so we convert from the usual #rrggbb.
 pub fn parse_color(text: &str) -> Result<u32, String> {
     let hex = text.trim().strip_prefix('#').ok_or_else(|| format!("color '{text}' must look like #rrggbb"))?;
@@ -22,6 +75,9 @@ pub struct EngineSettings {
     pub active_border: Option<u32>,
     pub inactive_border: Option<u32>,
     pub binds: Vec<Bind>,
+    pub window_rules: Vec<WindowRule>,
+    pub style_titlebars: bool,
+    pub animate_tiling: bool,
     /// Things in the file that this version does not do yet (shown to the user, not an error).
     pub notes: Vec<String>,
 }
@@ -56,6 +112,20 @@ impl EngineSettings {
         };
         let active_border = color("general.active_border");
         let inactive_border = color("general.inactive_border");
+        let style_titlebars = match c.get_bool("general.titlebar_colors", true) {
+            Ok(value) => value,
+            Err(error) => {
+                errors.push(error);
+                true
+            }
+        };
+        let animate_tiling = match c.get_bool("animations.enabled", false) {
+            Ok(value) => value,
+            Err(error) => {
+                errors.push(error);
+                false
+            }
+        };
 
         let mut binds = Vec::new();
         for line in c.get_all("bind") {
@@ -64,18 +134,37 @@ impl EngineSettings {
                 Err(e) => errors.push(format!("bind = {line}: {e}")),
             }
         }
+        let mut window_rules = Vec::new();
+        for line in c.get_all("windowrule") {
+            match parse_window_rule(line) {
+                Ok(rule) => window_rules.push(rule),
+                Err(error) => errors.push(format!("windowrule = {line}: {error}")),
+            }
+        }
         if binds.is_empty() && errors.is_empty() {
             notes.push("no 'bind' lines: winuxd will start but nothing can trigger it".into());
         }
-        if !c.get_all("windowrule").is_empty() {
-            notes.push("'windowrule' lines are read but not applied yet (coming later)".into());
+        if c.get("general.border_size").is_some() {
+            notes.push("'general.border_size' is read but not applied yet".into());
         }
-        if c.get("animations.enabled").is_some() || c.get("general.rounded_corners").is_some() {
-            notes.push("animations / rounded_corners are not implemented yet".into());
+        if c.get("general.rounded_corners").is_some() {
+            notes.push("'general.rounded_corners' is not implemented yet".into());
+        }
+        if c.get("animations.open").is_some() || c.get("animations.close").is_some() {
+            notes.push("open/close animation styles are not supported; tiling moves can be animated".into());
         }
 
         if errors.is_empty() {
-            Ok(EngineSettings { gap, active_border, inactive_border, binds, notes })
+            Ok(EngineSettings {
+                gap,
+                active_border,
+                inactive_border,
+                binds,
+                window_rules,
+                style_titlebars,
+                animate_tiling,
+                notes,
+            })
         } else {
             Err(errors)
         }
@@ -135,9 +224,29 @@ mod tests {
     }
 
     #[test]
-    fn unfinished_features_are_noted_not_errors() {
-        let s = load("windowrule = float, class:X\nanimations {\n enabled = true\n}\nbind = ALT, Q, close\n").unwrap();
-        assert_eq!(s.notes.len(), 2, "{:?}", s.notes);
+    fn implemented_rules_and_animations_are_not_reported_as_placeholders() {
+        let s = load("windowrule = float, class:X\nanimations {\n enabled = true\n open = smoke, 300\n}\nbind = ALT, Q, close\n").unwrap();
+        assert_eq!(s.notes.len(), 1, "{:?}", s.notes);
+        assert_eq!(s.window_rules.len(), 1);
+        assert!(s.animate_tiling);
+    }
+
+    #[test]
+    fn window_rules_match_class_exactly_and_title_case_insensitively() {
+        let class_rule = parse_window_rule("float, class:Calculator").unwrap();
+        assert!(class_rule.matches("calculator", "Untitled"));
+        assert!(!class_rule.matches("CalculatorWindow", "Calculator"));
+
+        let title_rule = parse_window_rule("borderless, title:Spotify").unwrap();
+        assert!(title_rule.matches("ApplicationFrameWindow", "Spotify Premium"));
+        assert!(!title_rule.matches("ApplicationFrameWindow", "Settings"));
+    }
+
+    #[test]
+    fn invalid_window_rules_are_reported() {
+        assert!(parse_window_rule("float, class:").is_err());
+        assert!(parse_window_rule("tile, class:App").is_err());
+        assert!(parse_window_rule("float, process:App").is_err());
     }
 
     #[test]
@@ -145,5 +254,6 @@ mod tests {
         let s = load(include_str!("../../../config/winux.example.conf")).unwrap();
         assert!(s.binds.len() >= 4);
         assert_eq!(s.gap, 8);
+        assert!(s.notes.iter().any(|note| note.contains("border_size")));
     }
 }

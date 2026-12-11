@@ -3,7 +3,7 @@
 //! Same safety pattern as the dark-mode setting: remember the original state in a backup file
 //! BEFORE the first change, and let the user restore it exactly.
 
-use crate::CoreError;
+use crate::{atomic_file, CoreError};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -56,11 +56,8 @@ impl<S: TaskbarStore> TaskbarAutoHide<S> {
         // Save the original first, and only once. If saving fails, change nothing.
         if !self.backup_path.exists() {
             let original = TaskbarBackup { was_auto_hide: self.store.auto_hide()? };
-            if let Some(dir) = self.backup_path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| CoreError::Backup(e.to_string()))?;
-            }
             let json = serde_json::to_string(&original).map_err(|e| CoreError::Backup(e.to_string()))?;
-            std::fs::write(&self.backup_path, json).map_err(|e| CoreError::Backup(e.to_string()))?;
+            atomic_file::write(&self.backup_path, json.as_bytes()).map_err(|e| CoreError::Backup(e.to_string()))?;
         }
         self.store.set_auto_hide(hide)
     }

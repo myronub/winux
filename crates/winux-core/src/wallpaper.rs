@@ -1,5 +1,8 @@
 use std::{fmt, path::PathBuf};
 
+#[cfg(windows)]
+use crate::atomic_file;
+
 #[derive(Debug)]
 pub enum WallpaperError { Unsupported, Io(std::io::Error), Windows(String) }
 impl fmt::Display for WallpaperError {
@@ -18,8 +21,7 @@ impl Wallpaper {
         #[cfg(windows)] {
             if !self.backup.exists() {
                 let old = read_wallpaper()?;
-                if let Some(parent) = self.backup.parent() { std::fs::create_dir_all(parent).map_err(WallpaperError::Io)?; }
-                std::fs::write(&self.backup, old).map_err(WallpaperError::Io)?;
+                atomic_file::write(&self.backup, old.as_bytes()).map_err(WallpaperError::Io)?;
             }
             set_wallpaper(&candidate.to_string_lossy())
         }

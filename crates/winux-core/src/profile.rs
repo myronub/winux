@@ -5,6 +5,7 @@
 //! showing a profile and writes it atomically, so it never maintains a second,
 //! competing configuration format.
 
+use crate::atomic_file;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -53,6 +54,8 @@ pub struct RiceProfile {
     pub taskbar: TaskbarConfig,
     #[serde(default)]
     pub widgets: Vec<WidgetConfig>,
+    #[serde(default)]
+    pub window_manager: WindowManagerConfig,
 }
 
 impl RiceProfile {
@@ -64,6 +67,7 @@ impl RiceProfile {
             appearance: Appearance::default(),
             taskbar: TaskbarConfig::default(),
             widgets: Vec::new(),
+            window_manager: WindowManagerConfig::default(),
         }
     }
 
@@ -130,6 +134,41 @@ fn enabled() -> bool {
     true
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowManagerConfig {
+    #[serde(default = "enabled")]
+    pub style_titlebars: bool,
+    #[serde(default)]
+    pub animate_tiling: bool,
+    #[serde(default)]
+    pub rules: Vec<WindowRuleConfig>,
+}
+
+impl Default for WindowManagerConfig {
+    fn default() -> Self {
+        Self {
+            style_titlebars: true,
+            animate_tiling: false,
+            rules: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowRuleConfig {
+    #[serde(default = "default_match_field")]
+    pub match_field: String,
+    pub pattern: String,
+    #[serde(default)]
+    pub float: bool,
+    #[serde(default)]
+    pub borderless: bool,
+}
+
+fn default_match_field() -> String {
+    "class".into()
+}
+
 /// Owns one profile directory. `load` always rereads disk, which is the basis
 /// for direct edits appearing in the GUI on its next refresh.
 #[derive(Debug, Clone)]
@@ -157,22 +196,13 @@ impl ProfileStore {
         profile.validate()?;
         Ok(profile)
     }
-    /// Writes a complete replacement through a sibling temporary file then
-    /// renames it, so a crash cannot leave a half-written profile behind.
+    /// Writes a complete replacement atomically, so a crash cannot leave a
+    /// half-written profile behind.
     pub fn save(&self, profile: &RiceProfile) -> Result<(), ProfileError> {
         profile.validate()?;
-        std::fs::create_dir_all(&self.root)?;
         let text = toml::to_string_pretty(profile).map_err(ProfileError::Encode)?;
         let target = self.profile_file();
-        let temp = self
-            .root
-            .join(format!(".{PROFILE_FILE_NAME}.{}.tmp", std::process::id()));
-        std::fs::write(&temp, text)?;
-        if let Err(error) = std::fs::rename(&temp, &target) {
-            let _ = std::fs::remove_file(&temp);
-            return Err(ProfileError::Io(error));
-        }
-        Ok(())
+        atomic_file::write(&target, text.as_bytes()).map_err(ProfileError::Io)
     }
     pub fn initialize(&self, name: impl Into<String>) -> Result<RiceProfile, ProfileError> {
         let profile = RiceProfile::new(name);
@@ -210,7 +240,9 @@ mod tests {
         let store = store("edit");
         store.initialize("Before").unwrap();
         std::fs::write(store.profile_file(), "schema_version = 1\nname = 'After'\n").unwrap();
-        assert_eq!(store.load().unwrap().name, "After");
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.name, "After");
+        assert_eq!(loaded.window_manager, WindowManagerConfig::default());
         let _ = std::fs::remove_dir_all(store.root());
     }
     #[test]
