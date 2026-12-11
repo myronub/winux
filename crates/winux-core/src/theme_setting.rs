@@ -1,4 +1,4 @@
-use crate::{CoreError, SettingStore};
+use crate::{atomic_file, CoreError, SettingStore};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -77,11 +77,8 @@ impl<S: SettingStore> WindowsAppTheme<S> {
     }
 
     fn write_backup(&self, b: Backup) -> Result<(), CoreError> {
-        if let Some(dir) = self.backup_path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| CoreError::Backup(e.to_string()))?;
-        }
         let json = serde_json::to_string(&b).map_err(|e| CoreError::Backup(e.to_string()))?;
-        std::fs::write(&self.backup_path, json).map_err(|e| CoreError::Backup(e.to_string()))
+        atomic_file::write(&self.backup_path, json.as_bytes()).map_err(|e| CoreError::Backup(e.to_string()))
     }
 
     fn read_backup(&self) -> Result<Backup, CoreError> {
